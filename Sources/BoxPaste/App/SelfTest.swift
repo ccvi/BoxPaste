@@ -946,6 +946,15 @@ enum SelfTest {
         for index in 0..<80 { _ = ContentClassifier.cachedRegex("^cache-test-\(index)$") }
         check(ContentClassifier.cachedRegex("^cache-test-79$") != nil, "缓存超上限后仍可编译")
         check(ContentClassifier.cachedRegex(#"^\d{3,5}$"#) != nil, "缓存超上限后旧 pattern 可重建")
+
+        // 5) 来源/文件图标缓存必须有上限。
+        //    这条是回归钉子：原来是两个 [String: NSImage] 无上限字典（永不淘汰），
+        //    文件路径无边无际，常复制文件的人每个图标的 NSImage 都永久留着。
+        //    NSCache 的 countLimit 默认是 0 = 不限制，所以"设了上限"必须显式断言。
+        check(AppIcons.fileCache.countLimit == 128 && AppIcons.fileCache.totalCostLimit > 0,
+              "文件图标缓存有上限（128 个 / \(AppIcons.fileCache.totalCostLimit / 1024 / 1024)MB）")
+        check(AppIcons.bundleCache.countLimit == 64 && AppIcons.bundleCache.totalCostLimit > 0,
+              "来源应用图标缓存有上限（64 个 / \(AppIcons.bundleCache.totalCostLimit / 1024 / 1024)MB）")
     }
 
     // ── 自动重启策略 ─────────────────────────────────────────

@@ -35,22 +35,44 @@ enum Theme {
 /// 应用图标（来源应用 / 文件）取用与缓存。
 /// NSWorkspace 每次取图标都会去问 LaunchServices，列表滚动时反复调用会明显卡，
 /// 所以按 bundle id / 路径缓存。
+///
+/// 🔴 缓存必须有上限：原来是两个 `[String: NSImage]` 字典，**永不淘汰**。
+/// 来源应用还好（bundle id 就那么几十个），但文件路径是无上限的 ——
+/// 常复制文件的人几千个路径进来，每个图标的 NSImage 都永久留着，
+/// 属于"数据只有几 KB、内存却在涨"的那种隐性泄漏。
+/// 现在换成 NSCache，按**解码后的位图字节**计费（口径与 ThumbnailCache 一致：
+/// 按文件/压缩字节算会低估十倍，淘汰就永远不触发）。
 enum AppIcons {
-    private static var bundleCache: [String: NSImage] = [:]
-    private static var fileCache: [String: NSImage] = [:]
+    // 非 private：自检要断言这两个上限还在，防止有人改回无上限字典。
+    static let bundleCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64          // 正常机器上的来源应用远不到这个数
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
+    static let fileCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        // 一屏文件图标十几个，128 足够覆盖回看范围
+        cache.countLimit = 128
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
 
     static func icon(forBundleID bundleID: String) -> NSImage? {
-        if let hit = bundleCache[bundleID] { return hit }
+        if let hit = bundleCache.object(forKey: bundleID as NSString) { return hit }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
         let image = NSWorkspace.shared.icon(forFile: url.path)
-        bundleCache[bundleID] = image
+        bundleCache.setObject(image, forKey: bundleID as NSString,
+                              cost: ThumbnailCache.bitmapBytes(of: image))
         return image
     }
 
     static func icon(forFile path: String) -> NSImage {
-        if let hit = fileCache[path] { return hit }
+        if let hit = fileCache.object(forKey: path as NSString) { return hit }
         let image = NSWorkspace.shared.icon(forFile: path)
-        fileCache[path] = image
+        fileCache.setObject(image, forKey: path as NSString,
+                            cost: ThumbnailCache.bitmapBytes(of: image))
         return image
     }
 

@@ -236,6 +236,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+
+        if CommandLine.arguments.contains("--teardown-probe") {
+            runTeardownProbe()
+        }
+    }
+
+    /// 诊断：验证「收起后延迟拆面板视图树」在生产路径上真的会发生。
+    ///
+    /// 为什么不靠切换应用来触发：CLI 启动的实例拿不到 key（应用不在前台），
+    /// `windowDidResignKey` 压根不会来，面板永远不会自己收起 —— 用那种方式测，
+    /// 测的是"没触发"，而不是"触发了没生效"。这里直接调 `panel.hide()`
+    /// （和用户收起时走的是同一个方法），再由计时器决定什么时候拆。
+    private func runTeardownProbe() {
+        let delay = PanelController.teardownDelay
+        // 对照跑（BOXPASTE_NO_TEARDOWN=1）时 delay 被推到一小时，等待时间不能跟着走，
+        // 一律按正常值封顶 —— 两组在同一时刻取样，数字才有可比性。
+        let wait = min(delay, 20) + 1.2
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            self.model.onRequestShowPanel?()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self else { return }
+                let openMB = Support.physFootprintMB
+                let hadTree = self.panel.hasContent
+                self.panel.hide()          // ← 生产路径：这里会排一次延迟拆树
+                print(String(format: "面板打开：%.1f MB（视图树%@）", openMB, hadTree ? "在" : "缺"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                    guard let self else { return }
+                    let tornDown = !self.panel.hasContent
+                    print(String(format: "收起 %.0f 秒后：%.1f MB（视图树%@）",
+                                 min(delay, 20), Support.physFootprintMB,
+                                 tornDown ? "已拆 ✓" : "还在 ✗"))
+                    guard tornDown else { exit(0) }
+                    // 拆完必须还能开出来：这是这套机制唯一的真实风险 ——
+                    // 树被抽走之后若 show() 没重建，用户看到的就是一个空面板。
+                    self.model.onRequestShowPanel?()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        guard let self else { return }
+                        print(String(format: "拆后再呼出：%.1f MB · 视图树%@ · 列表 %d 条 · 面板%@",
+                                     Support.physFootprintMB,
+                                     self.panel.hasContent ? "已重建 ✓" : "仍为空 ✗",
+                                     self.model.flatVisibleItems.count,
+                                     self.model.isPanelVisible ? "在台上 ✓" : "没上屏 ✗"))
+                        exit(0)
+                    }
+                }
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -466,6 +466,71 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     var hasContent: Bool { window.contentView != nil }
 
+    // ── 收起后延迟拆树 ───────────────────────────────────────
+    //
+    // 这套能力（teardownContent）本来是给诊断量「能回收多少」用的，正常使用路径
+    // 从来不调 —— 于是面板树一辈子常驻：27 条记录、6KB 文本的实例跑 12 天也能攒到
+    // 116MB，而 402 条时视图图一项就占 78.8MB，数据本体只有 212KB。
+    // 现在接上：收起后**等几秒**再拆。
+    //
+    // 为什么不是立刻拆：用户经常会「收起 → 想起什么 → 马上再按热键」，
+    // 这段抖动里重建是白付的。延迟把这类操作全挡在外面，
+    // 同时保证真正常驻（切去别的应用干活）时把内存还回去。
+
+    /// 收起后多久拆树。
+    ///
+    /// 为什么不是 4 秒：实测收益只有「静止 1.0MB / 滚完整个列表 10.2MB」，
+    /// 而代价是每次冷重开都要重建 —— 构建 18.6ms、到帧 44.2ms。
+    /// 4 秒挡住"抖手重开"太窄了：人收起面板去确认一件事、十几秒后回来，很常见，
+    /// 那一趟就白付一次重建。20 秒把这段"随时会回来"的窗口全盖住，
+    /// 真长驻（切去干别的）照样把树还回去。
+    ///
+    /// 数字怎么来的（415 条诊断数据）：`--teardown-probe` 静止状态 74.9 → 73.9MB，
+    /// `--measure-teardown` 滚完整个列表 117.1 → 106.9MB。
+    /// 别拿"1.0.23 那次 78.8MB 视图图"来推收益 —— 那是 `heap` 里 SwiftUI 相关类的
+    /// 活对象总量，含已被 CA 和缩略图共享的部分，拆树还不了那么多。
+    ///
+    /// `BOXPASTE_NO_TEARDOWN=1` 把它推到一小时，等于关掉这套机制 —— 纯粹为了
+    /// A/B 对照：不拆树的版本在同样时刻的内存是多少。没有这个对照，回收数字里
+    /// 哪些是拆树挣的、哪些是 SwiftUI 自己回落的，根本分不清。
+    static let teardownDelay: TimeInterval =
+        ProcessInfo.processInfo.environment["BOXPASTE_NO_TEARDOWN"] == "1" ? 3600 : 20
+
+    private var teardownWorkItem: DispatchWorkItem?
+
+    /// 收起后调用（见 hide）：安排一次延迟拆树；期间若又被呼出则作废。
+    private func scheduleTeardown() {
+        teardownWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.teardownIfIdle() }
+        }
+        teardownWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.teardownDelay, execute: item)
+    }
+
+    /// 呼出时调用（见 show / bringOnScreen）：取消待执行的拆树，保住热窗口。
+    private func cancelPendingTeardown() {
+        teardownWorkItem?.cancel()
+        teardownWorkItem = nil
+    }
+
+    /// 真到点了再看一眼状态：这段时间里用户可能已经呼出面板、开了预览，
+    /// 或者有正在进行的批量粘贴要读列表 —— 任何一种都不该把树抽走。
+    private func teardownIfIdle() {
+        teardownWorkItem = nil
+        guard !window.isVisible, !preview.isVisible, hasContent else { return }
+        let before = Support.physFootprintMB
+        teardownContent()
+        // 落一行实测：回收是这套优化的唯一 KPI，没有数字等于没做。
+        // footprint 不会立刻掉（分配器要过一会儿才把页还回去），所以晚 0.6 秒再读。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            let after = Support.physFootprintMB
+            DiagLog.append(String(format: "收起后拆面板视图树：%.1f → %.1f MB（回收 %.1f）",
+                                  before, after, before - after))
+            _ = self
+        }
+    }
+
     /// 重建耗时回调（诊断用）：build = 纯构建，show = 含窗口上屏，frame = 到下一帧
     var onRebuildTiming: ((_ buildMS: Double, _ showMS: Double, _ frameMS: Double) -> Void)?
 
@@ -491,6 +556,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func show() {
         let started = CFAbsoluteTimeGetCurrent()
+        // 又呼出来了：把待执行的"拆树"作废，别在用户刚打开面板时把树抽走
+        cancelPendingTeardown()
 
         // 台上已有窗口（上面那种"看得见状态、看不见窗口"）：重新顶上来就行，
         // 不能再走一遍完整 show —— 那会把分类/搜索重置掉，用户会觉得"我刚翻到一半的列表没了"
@@ -499,7 +566,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             return
         }
 
-        // 视图树被拆过就先重建（正常路径下 contentView 一直在，这里不会触发）
+        // 视图树被拆过就先重建（收起超过 teardownDelay 的正常路径会走到这里）
         let needsRebuild = !hasContent
         if needsRebuild { installContent() }
         let buildMS = (CFAbsoluteTimeGetCurrent() - started) * 1000
@@ -552,6 +619,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// 数据补扫放在窗口之后（见末尾），保证先出画面。
     private func bringOnScreen() {
         let started = CFAbsoluteTimeGetCurrent()
+        cancelPendingTeardown()
         // 诊断路径可能先拆了视图树又留着窗口：这时顶上来的是个空窗口
         if !hasContent { installContent() }
         let front = NSWorkspace.shared.frontmostApplication
@@ -588,6 +656,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         // 收起后列表不再刷新（refresh 只记脏）、轮询放慢，见 AppModel.panelDidHide
         model.panelDidHide()
         rememberGeometry()
+        // 最后才安排拆树：前面这些都还在用 model / window，
+        // 树先拆了它们照样能跑，但"收起后再拆"读起来是一条清楚的时间线。
+        scheduleTeardown()
     }
 
     /// 收起预览窗。用户点进预览窗选过文字的话它会是 key window，
