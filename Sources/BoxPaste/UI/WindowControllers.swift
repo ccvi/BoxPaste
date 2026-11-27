@@ -466,6 +466,40 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     var hasContent: Bool { window.contentView != nil }
 
+    // ── 诊断：窗口本身能还多少 ───────────────────────────────
+    //
+    // `hide()` 只 `orderOut`，窗口对象、它的 backing store 和窗口服务器上的
+    // 那条记录都还挂着。这条量的是「真 close 一次」能拿回多少 ——
+    // 决定要不要做「收起久了连窗口一起销毁、下次呼出重建」。
+    // close 之后对象仍由 ARC 持有（把 isReleasedWhenClosed 关掉），
+    // 所以可以再 orderFront 原地复验，不需要真的重建。
+
+    var windowDiagnostics: String {
+        String(format: "可见=%d · 遮挡位=%lu · 屏幕=%@ · 关窗即释放=%d · %0.f×%0.f",
+               window.isVisible ? 1 : 0,
+               window.occlusionState.rawValue,
+               (window.screen?.localizedName ?? "nil") as NSString,
+               window.isReleasedWhenClosed ? 1 : 0,
+               window.frame.width, window.frame.height)
+    }
+
+    /// 诊断用：关掉面板窗口（不释放对象）。
+    /// 🔴 必须先关 `isReleasedWhenClosed`：默认 true 时 AppKit 会在 close 里
+    /// 多做一次 release，而我们这边有强引用，结果就是过释放崩溃 ——
+    /// 这是程序化窗口的老坑，不是这个应用特有的。
+    func closeWindowForDiagnostic() {
+        window.isReleasedWhenClosed = false
+        window.close()
+    }
+
+    /// 诊断用：把 close 掉的窗口重新摆回台上，验证「关掉还能复用」。
+    func reopenWindowForDiagnostic() {
+        if !hasContent { installContent() }
+        positionWindow()
+        window.orderFrontRegardless()
+        window.makeKey()
+    }
+
     // ── 收起后延迟拆树 ───────────────────────────────────────
     //
     // 这套能力（teardownContent）本来是给诊断量「能回收多少」用的，正常使用路径

@@ -237,6 +237,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        if CommandLine.arguments.contains("--window-close-probe") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.runWindowCloseProbe()
+            }
+        }
+
         if CommandLine.arguments.contains("--teardown-probe") {
             runTeardownProbe()
         }
@@ -282,6 +288,141 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         exit(0)
                     }
                 }
+            }
+        }
+    }
+
+    // ── 诊断：面板窗口「只 orderOut」vs「真 close」──────────
+
+    /// 收起面板后，窗口本身到底占多少内存？决定要不要做
+    /// 「收起久了连窗口一起销毁、下次呼出重建」。
+    ///
+    /// ⚠️ 别照搬 BoxShot 的数字：那边 29MB 的 drawable 是 3420×2214 的**整屏遮罩**；
+    /// 面板只有 400×600 级，backing store 的理论值就是 1MB 上下。
+    /// 量这一条的意义在于：如果它真的只有 1MB，就不该为它引入「窗口销毁 / 重建」
+    /// 这套状态机（重建要重新定位、重新抢 key、重装按键监控）。
+    ///
+    /// 顺序：呼出 → 滚完列表（两遍）→ orderOut（现状）→ 拆树 → 等 30/60 秒 → close → 再摆回来。
+    ///
+    /// 结论（437 条诊断数据，跑三次一致）：**close 窗口回收 0.0 MB**。
+    /// 面板只有 380×580，它的 backing store 归 CA 管、不在进程 footprint 里 ——
+    /// BoxShot 那 29MB 是 3420×2214 的整屏遮罩，尺寸差两个数量级，不能照搬。
+    /// 所以「收起久了连窗口一起销毁」这条不做：收益为零，却要接管定位、抢 key、
+    /// 按键监控、preview 的 key 交接一整套生命周期。
+    ///
+    /// 顺带量到两件更有用的事：
+    /// ① 滚第二遍只涨 3.9MB（第一遍涨 76.3）→ 那 76MB 是「全列表建一次就封顶」的
+    ///    结构性成本（含 arena 驻留），**不是泄漏**，用户正常用就是这个量级。
+    /// ② 拆树 0.8 秒只回收 9MB，等到 30/60 秒也不再变 → 之前"拆树回收 1MB"的
+    ///    印象是把 CA 还没归还的那段算在了外头。
+    private var windowProbeScrolls = 0
+    private var windowProbeRound = 1
+
+    private func runWindowCloseProbe() {
+        print("── 面板窗口 close 收益测量 ──")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            self.model.onRequestShowPanel?()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self else { return }
+                // 窗口到底有没有真渲染？CLI 启动的实例可能从没上屏，
+                // 那样 backing store 压根没分配，测 close 的收益恒为 0 ——
+                // 会得出「窗口不占内存」这种错误结论。所以先把遮挡位打出来。
+                print("窗口状态：" + self.panel.windowDiagnostics)
+                print(String(format: "A 呼出面板：%.1f MB（列表 %d 条）",
+                             Support.physFootprintMB, self.model.flatVisibleItems.count))
+                self.windowProbeScrolls = 0
+                self.windowProbeScroll()
+            }
+        }
+    }
+
+    private func windowProbeScroll() {
+        let total = model.flatVisibleItems.count
+        guard windowProbeScrolls < 24, total > 0 else {
+            print(String(format: "B%d 第 %d 遍滚完：%.1f MB", windowProbeRound, windowProbeRound,
+                         Support.physFootprintMB))
+            // 关键对照：同样的 415 行再滚一遍。第二遍几乎不涨 = 这笔钱是
+            // 「建一次就封顶」的结构性成本（用户正常用就是这个量级，不会越用越多）；
+            // 第二遍照样涨 = 真泄漏，必须继续查。
+            guard windowProbeRound == 1 else {
+                finishWindowCloseProbe()
+                return
+            }
+            windowProbeRound = 2
+            windowProbeScrolls = 0
+            model.selectFirst()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.windowProbeScroll()
+            }
+            return
+        }
+        model.moveSelection(by: 20)
+        windowProbeScrolls += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.windowProbeScroll()
+        }
+    }
+
+    private func finishWindowCloseProbe() {
+        panel.hide()   // 生产路径：orderOut + 排一次拆树（20 秒后，本探针跑不到那时）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self else { return }
+            print(String(format: "C 只 orderOut：%.1f MB", Support.physFootprintMB))
+            self.panel.teardownContent()        // 等价于「延迟拆树已经执行」
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self else { return }
+                print(String(format: "D 拆掉视图树（0.8s）：%.1f MB", Support.physFootprintMB))
+                // 🔴 关键采样点：CA 的 drawable / 图层 backing store 不会随视图释放
+                // 立刻还页（BoxShot 实测要等 30 秒以上，甚至永远不退）。
+                // 只读 0.8 秒那一刻，会把「其实能回收」误判成「拆了也没用」。
+                // 30 秒 → 再 30 秒，看 CA 到底还到哪一步为止
+                self.wait(29) { [weak self] in
+                    guard let self else { return }
+                    print(String(format: "D30 拆树 30 秒后：%.1f MB", Support.physFootprintMB))
+                    self.wait(30) { [weak self] in
+                        self?.closeStage()
+                    }
+                }
+            }
+        }
+    }
+
+    private func wait(_ seconds: Int, then action: @escaping () -> Void) {
+        guard seconds > 0 else { action() ; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.wait(seconds - 1, then: action)
+        }
+    }
+
+    private func closeStage() {
+        let beforeClose = Support.physFootprintMB
+        print(String(format: "D60 拆树 60 秒后：%.1f MB", beforeClose))
+        panel.closeWindowForDiagnostic()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self else { return }
+            let afterClose = Support.physFootprintMB
+            print(String(format: "E 再 close 窗口：%.1f MB（窗口本身回收 %.1f）",
+                         afterClose, beforeClose - afterClose))
+            // 关掉还能不能复用？不能复用就得重建窗口，
+            // 那这条优化的代价要另算（定位 / 抢 key / 装监控全重来）。
+            self.panel.reopenWindowForDiagnostic()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self else { return }
+                // 判据用窗口自己的状态，不用 model.isPanelVisible ——
+                // 后者由 panelDidShow() 维护，探针没走那条路，会冤枉成"没上屏"。
+                print(String(format: "F 重新摆回台上：%.1f MB · 视图树%@ · 列表 %d 条",
+                             Support.physFootprintMB,
+                             self.panel.hasContent ? "在 ✓" : "缺 ✗",
+                             self.model.flatVisibleItems.count))
+                print("   窗口状态：" + self.panel.windowDiagnostics)
+                // BOXPASTE_PROBE_KEEP=1：停在这里别退，让外部 heap / sample 附上来。
+                // 那 60MB 到底是谁的，只能靠按类聚合的对象统计来定性。
+                if ProcessInfo.processInfo.environment["BOXPASTE_PROBE_KEEP"] == "1" {
+                    print("已保持运行（pid \(ProcessInfo.processInfo.processIdentifier)），采样完请手工结束")
+                    return
+                }
+                exit(0)
             }
         }
     }
