@@ -7,3 +7,5 @@ dist/
 
 # SwiftPM（Package.resolved 对单包工程无外部依赖，不用跟踪）
 *.xcodeproj
+__pycache__/
+*.pyc
