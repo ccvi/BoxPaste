@@ -237,6 +237,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        if CommandLine.arguments.contains("--hot-corner-probe") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.runHotCornerProbe()
+            }
+        }
+
         if CommandLine.arguments.contains("--window-close-probe") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 self?.runWindowCloseProbe()
@@ -290,6 +296,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    // ── 诊断：触发角 ─────────────────────────────────────────
+
+    /// 验证两件在代码里看不出来的事：
+    /// ① 定时器是不是真按 0.15 秒在跑 —— App Nap 会把它降频到秒级，
+    ///    那样用户"甩到角落等一下"才会出面板，体验上是坏的；
+    /// ② 光标真的进到角落时，面板会不会出现（判定逻辑自检已经覆盖，
+    ///    这条验的是从 tick → onRequestShowPanel → panel.show 的整条链路）。
+    ///
+    /// 会真的移动鼠标，跑完恢复原位。
+    private func runHotCornerProbe() {
+        let original = model.prefs.value.hotCorner
+        let watcher = model.hotCornerDiagnostics
+        print(String(format: "触发角探测：初始设置=%@ · 轮询器%@",
+                     original.title, watcher == nil ? "缺失 ✗" : "已建 ✓"))
+        // 「关」时定时器必须是停的：空转的 0.15 秒定时器在常驻应用里是实打实的耗电
+        print("  关掉时定时器" + ((watcher?.isRunning ?? false) ? "仍在跑 ✗" : "已停 ✓"))
+
+        // 用右上角做实验：它离屏幕中心最远，恢复鼠标时不容易误触别的角
+        model.prefs.value.hotCorner = .topRight
+        var intervals: [TimeInterval] = []
+        watcher?.onTickInterval = { intervals.append($0) }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            guard let self else { return }
+            let average = intervals.isEmpty ? 0 : intervals.reduce(0, +) / Double(intervals.count)
+            let maximum = intervals.max() ?? 0
+            print(String(format: "3 秒内 tick %d 次 · 平均 %.3f 秒 · 最长 %.3f 秒（目标 %.2f）",
+                         intervals.count, average, maximum, HotCornerWatcher.tickInterval))
+            print("  判定：" + (average <= HotCornerWatcher.tickInterval * 1.6
+                              ? "频率正常 ✓" : "疑似被降频 ✗"))
+
+            guard let screen = NSScreen.main else { self.finishHotCornerProbe(original); return }
+            let here = NSEvent.mouseLocation
+            let frame = screen.frame
+            // NSScreen 原点在左下，CGWarp 用的是"原点左上"的全局坐标
+            let displayHeight = CGDisplayBounds(CGMainDisplayID()).height
+            let target = NSPoint(x: frame.maxX - 1, y: frame.maxY - 1)
+            CGWarpMouseCursorPosition(CGPoint(x: target.x, y: displayHeight - target.y))
+            print(String(format: "已把光标挪到右上角 (%.0f, %.0f)，等 0.8 秒看面板",
+                         target.x, target.y))
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self else { return }
+                let shown = self.model.isPanelVisible
+                print("  面板" + (shown ? "已呼出 ✓" : "没有出现 ✗"))
+                // 鼠标挪回去，别把用户的光标留在角落（那样会一直处于"已触发"状态）
+                CGWarpMouseCursorPosition(CGPoint(x: here.x, y: displayHeight - here.y))
+                if shown { self.panel.hide() }
+                self.finishHotCornerProbe(original)
+            }
+        }
+    }
+
+    private func finishHotCornerProbe(_ original: HotCorner) {
+        model.prefs.value.hotCorner = original
+        model.hotCornerDiagnostics?.onTickInterval = nil
+        print("已恢复原设置：\(original.title)")
+        exit(0)
     }
 
     // ── 诊断：面板窗口「只 orderOut」vs「真 close」──────────

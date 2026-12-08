@@ -54,6 +54,7 @@ enum SelfTest {
         translateTests()
         previewTextStyleTests()
         preferenceTests()
+        hotCornerTests()
         formatTests()
 
         print("────────────────────────────────────────")
@@ -893,6 +894,51 @@ enum SelfTest {
     }
 
     // ── 显示格式 ─────────────────────────────────────────────
+
+    // ── 触发角 ───────────────────────────────────────────────
+
+    /// 判定逻辑全是坐标比较，最适合纯函数自检：写反 y 方向、热区边界差半像素
+    /// 这类错误在界面上表现为"擦半天擦不到"，肉眼根本定位不了。
+    private static func hotCornerTests() {
+        // 一块 1000×800 的"屏幕"。注意 NSScreen 坐标系原点在**左下**、y 朝上，
+        // 所以屏幕顶部是 maxY —— 这是整个功能最容易写反的一处。
+        let frame = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        let e = HotCorner.edge
+
+        check(!HotCorner.off.contains(NSPoint(x: 500, y: 400), in: frame), "关：屏幕中间不触发")
+        check(!HotCorner.off.contains(NSPoint(x: 0, y: 800), in: frame), "关：角落也不触发（关就是关）")
+
+        check(HotCorner.topLeft.contains(NSPoint(x: 0, y: 800), in: frame), "左上角：正中命中")
+        check(HotCorner.topLeft.contains(NSPoint(x: e, y: 800 - e), in: frame), "左上角：热区边界命中")
+        check(!HotCorner.topLeft.contains(NSPoint(x: e + 0.5, y: 800 - e), in: frame), "左上角：x 越界 0.5pt 不命中")
+        check(!HotCorner.topLeft.contains(NSPoint(x: 0, y: 800 - e - 0.5), in: frame), "左上角：y 越界 0.5pt 不命中")
+
+        check(HotCorner.topRight.contains(NSPoint(x: 1000, y: 800), in: frame), "右上角：正中命中")
+        check(HotCorner.bottomLeft.contains(NSPoint(x: 0, y: 0), in: frame), "左下角：正中命中")
+        check(HotCorner.bottomRight.contains(NSPoint(x: 1000, y: 0), in: frame), "右下角：正中命中")
+
+        // 四个角互不串台
+        let corners: [HotCorner] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
+        let hits = corners.filter { $0.contains(NSPoint(x: 0, y: 800), in: frame) }
+        check(hits == [.topLeft], "左上角那个点只命中左上角", detail: "实际命中 \(hits.map(\.title))")
+        check(!HotCorner.bottomLeft.contains(NSPoint(x: 0, y: 800), in: frame), "屏幕顶部不该被当左下角")
+
+        // 多屏：每块屏按自己的 frame 判（副屏可能更矮、也可能在负坐标一侧）
+        let rightScreen = NSRect(x: 1000, y: 0, width: 800, height: 600)
+        check(HotCorner.topLeft.contains(NSPoint(x: 1000, y: 800), in: rightScreen) == false,
+              "副屏只有 600 高：主屏的顶部不是它的左上角")
+        check(HotCorner.topLeft.contains(NSPoint(x: 1000, y: 600), in: rightScreen),
+              "副屏左上角按副屏自己的高度算")
+        let leftScreen = NSRect(x: -1920, y: 0, width: 1920, height: 1080)
+        check(HotCorner.topRight.contains(NSPoint(x: 0, y: 1080), in: leftScreen),
+              "副屏在左侧（负坐标）时，它的右上角仍是右上角")
+
+        // 候选清单与用户给的顺序一致
+        check(HotCorner.allCases.map(\.title) == ["关", "左上角", "右上角", "左下角", "右下角"],
+              "候选清单与顺序")
+        check((try? JSONDecoder().decode(HotCorner.self, from: Data("\"middle\"".utf8))) == nil,
+              "非法触发角解不出来（配置里会落回默认）")
+    }
 
     private static func formatTests() {
         equal(Support.humanByteCount(999), "999 B", "字节显示")

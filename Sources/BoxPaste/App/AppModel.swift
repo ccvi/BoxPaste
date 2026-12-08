@@ -87,6 +87,10 @@ final class AppModel: ObservableObject {
     /// 只在启动时清的话用户永远看不到"到期就消失"。
     private var expiryTimer: Timer?
     private var accessibilityObserver: NSObjectProtocol?
+    /// 触发角轮询器。`.off` 时它的定时器是停的（没有空转开销）。
+    private var hotCornerWatcher: HotCornerWatcher?
+    /// 诊断用：让 `--hot-corner-probe` 能读到 tick 频率与当前生效的角
+    var hotCornerDiagnostics: HotCornerWatcher? { hotCornerWatcher }
     /// 历史是否已从磁盘装载完成。没装载完之前**不许** save()——
     /// 否则空仓库会把磁盘上的真实历史整个覆盖掉。
     private var historyLoaded = false
@@ -165,6 +169,20 @@ final class AppModel: ObservableObject {
         prefs.didChange = { [weak self] old, new in
             self?.applyPreferences(from: old, to: new)
         }
+
+        // 触发角：读光标位置判定，不需要辅助功能授权（理由见 HotCorner.swift）。
+        // 放在 didChange 之后建，改设置时才有地方接得住。
+        let corner = HotCornerWatcher(
+            isPanelVisible: { [weak self] in self?.isPanelVisible ?? false },
+            trigger: { [weak self] in
+                // 再判一次可见：toggle 的语义是"开关"，而触发角只该负责"开"，
+                // 万一将来有别的路径改了可见性，这里也不会把面板关掉。
+                guard let self, !self.isPanelVisible else { return }
+                self.onRequestShowPanel?()
+            }
+        )
+        corner.update(corner: prefs.value.hotCorner)
+        hotCornerWatcher = corner
 
         // TCC 在辅助功能清单变化时会发这个分布式通知。
         // 靠它把授权状态行实时点亮：用户切到系统设置勾完授权回来，
@@ -260,6 +278,9 @@ final class AppModel: ObservableObject {
     private func applyPreferences(from old: Preferences, to new: Preferences) {
         if old.pollInterval != new.pollInterval || old.ignoreConcealed != new.ignoreConcealed {
             watcher.updateInterval(new.pollInterval, ignoreConcealed: new.ignoreConcealed)
+        }
+        if old.hotCorner != new.hotCorner {
+            hotCornerWatcher?.update(corner: new.hotCorner)
         }
         if old.captureRichText != new.captureRichText {
             // 菜单栏开关走的也是这条路：改偏好 → didChange → 这里同步给监听器

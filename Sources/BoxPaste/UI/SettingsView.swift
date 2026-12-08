@@ -244,7 +244,19 @@ struct GeneralSettings: View {
             }
         }
 
-        SettingsCard(title: "菜单栏") {
+        SettingsCard(title: "外观") {
+            SettingsRow(label: "触发角",
+                        detail: "鼠标移进这个角落就呼出面板（离开再进来才会再触发）。"
+                              + "顶部两个角容易和菜单栏图标误触，一般选下方的角") {
+                Picker("", selection: prefs.binding(\.hotCorner)) {
+                    ForEach(HotCorner.allCases) { corner in Text(corner.title).tag(corner) }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.regular)
+                .frame(width: 120)
+            }
+            RowDivider()
             SettingsRow(label: "菜单栏图标", detail: menuBarDetail) {
                 HStack(spacing: 8) {
                     Image(systemName: menuBarPlaced == false ? "exclamationmark.triangle.fill" : "menubar.rectangle")
