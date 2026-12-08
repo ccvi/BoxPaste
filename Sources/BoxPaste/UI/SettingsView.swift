@@ -235,7 +235,7 @@ struct GeneralSettings: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .controlSize(.regular)
-                .frame(width: 140)
+                .frame(width: 140, alignment: .trailing)
             }
             RowDivider()
             SettingsRow(label: "面板置顶",
@@ -246,15 +246,14 @@ struct GeneralSettings: View {
 
         SettingsCard(title: "外观") {
             SettingsRow(label: "触发角",
-                        detail: "鼠标移进这个角落就呼出面板（离开再进来才会再触发）。"
-                              + "顶部两个角容易和菜单栏图标误触，一般选下方的角") {
+                        detail: "鼠标移进就呼出面板，离开再进来才再触发；顶部两角易和菜单栏图标误触") {
                 Picker("", selection: prefs.binding(\.hotCorner)) {
                     ForEach(HotCorner.allCases) { corner in Text(corner.title).tag(corner) }
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .controlSize(.regular)
-                .frame(width: 120)
+                .frame(width: 120, alignment: .trailing)
             }
             RowDivider()
             SettingsRow(label: "菜单栏图标", detail: menuBarDetail) {
@@ -286,7 +285,7 @@ struct GeneralSettings: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 150)
+                .frame(width: 150, alignment: .trailing)
             }
         }
 
@@ -333,7 +332,7 @@ struct GeneralSettings: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .controlSize(.regular)
-                .frame(width: 140)
+                .frame(width: 140, alignment: .trailing)
             }
             RowDivider()
             SettingsRow(label: "监听间隔", detail: "越短越及时，但读剪贴板的次数也越多；0.35 秒是常用值") {
