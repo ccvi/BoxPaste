@@ -259,14 +259,15 @@ struct CategoryChip: View {
             }
             .padding(.horizontal, 9)
             .frame(height: 22)
-            .background(isSelected ? Theme.selectionFill : Color.primary.opacity(0.05),
+            .background(isSelected ? Theme.activeTagFill : Color.primary.opacity(0.05),
                         in: Capsule())
             .overlay {
+                // 实心底已经和旁边的描边式标签拉开差别，再叠一圈同色描边只会显得毛糙
                 if isSelected {
-                    Capsule().strokeBorder(Theme.selectionStroke.opacity(0.55), lineWidth: 1)
+                    Capsule().strokeBorder(Theme.activeTagText.opacity(0.18), lineWidth: 1)
                 }
             }
-            .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+            .foregroundStyle(isSelected ? Theme.activeTagText : Color.primary)
         }
         .buttonStyle(.plain)
     }

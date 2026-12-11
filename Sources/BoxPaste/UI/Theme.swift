@@ -30,6 +30,13 @@ enum Theme {
     static let cardBorder = Color.primary.opacity(0.07)
     static let hoverFill = Color.primary.opacity(0.05)
     static let selectionFill = Color.accentColor.opacity(0.10)
+
+    /// 分类标签的激活态：实心强调色 + 白字。
+    /// 为什么不用上面那个 10% 的 selectionFill：标签是横着排的一串，
+    /// 要的是一眼看出"现在停在哪一格"，实心底才够醒目；
+    /// 而列表选中行必须淡一些，否则整片背景压过正文。
+    static let activeTagFill = Color.accentColor
+    static let activeTagText = Color.white
 }
 
 /// 应用图标（来源应用 / 文件）取用与缓存。
