@@ -519,7 +519,7 @@ struct GridCard: View {
             // 网格卡片下面只留"置顶"这一个标记，不再挂时间戳（理由同丰富列表）。
             if item.pinned {
                 HStack(spacing: 4) {
-                    Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.orange)
+                    Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(Theme.pinAccent)
                     Spacer(minLength: 0)
                 }
             }
@@ -602,7 +602,7 @@ struct CompactRow: View {
             Spacer(minLength: 8)
 
             if item.pinned {
-                Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(.orange)
+                Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Theme.pinAccent)
             }
         }
         .padding(.horizontal, 8)
@@ -730,7 +730,7 @@ struct RichRow: View {
 
 struct RowActionButton: View {
     let symbol: String
-    // 有状态按钮（置顶）用：激活时橙色实心，一眼能看出"已经置顶了"。
+    // 有状态按钮（置顶）用：激活时实心着色，一眼能看出"已经置顶了"。
     // 只换 pin/pin.fill 在 11pt 下几乎看不出差别（用户实测反馈过）。
     var isActive: Bool = false
     let help: String
@@ -744,7 +744,7 @@ struct RowActionButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(isActive ? Color.orange : Color.secondary)
+        .foregroundStyle(isActive ? Theme.pinAccent : Color.secondary)
         // 用无障碍标签而不是 .help：每个 .help 都会在 SwiftUI 里挂一套
         // HelpView/无障碍状态机，行 × 按钮数 × 重绘次数攒下来是几万个小节点
         //（内存排查实测：HelpStyle TypedElement 上万个）。语义留给 VoiceOver 即可。

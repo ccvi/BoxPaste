@@ -182,11 +182,11 @@ fi
 #   a) dmg 里那份 app 的 cdhash 与源一致 —— 否则「验过的」和「发出去的」是两份；
 #   b) .DS_Store 里确实记下了图标位置 —— 排版失败时它不会生成，
 #      光看"没报错"是发现不了的。
-APP_CDHASH="$(codesign -dvvv "$APP_SOURCE" 2>&1 | awk -F= '/^CDHash=/ {print $2; exit}')"
+APP_CDHASH="$(codesign -dvvv "$APP_SOURCE" 2>&1 | awk -F= '/^CDHash=/ && !seen {print $2; seen=1}')"
 SIZE_TEXT="$(du -h "$DMG_OUTPUT" | awk '{print $1}' | tr -d ' ')"
 
 if hdiutil attach -nobrowse -readonly -mountpoint "$VERIFY_POINT" "$DMG_OUTPUT" > /dev/null 2>&1; then
-    DMG_CDHASH="$(codesign -dvvv "$VERIFY_POINT/$APP_NAME" 2>&1 | awk -F= '/^CDHash=/ {print $2; exit}')"
+    DMG_CDHASH="$(codesign -dvvv "$VERIFY_POINT/$APP_NAME" 2>&1 | awk -F= '/^CDHash=/ && !seen {print $2; seen=1}')"
     # 版式校验走同一套库读回来，比"文件存在且够大"可靠：
     # 写坏的时候也会留下一个几百字节的半成品。
     LAYOUT_TEXT="$(python3 "$SCRIPT_DIR/dmg_layout.py" "$VERIFY_POINT" --check 2>&1)" && LAYOUT_OK=1 || LAYOUT_OK=0

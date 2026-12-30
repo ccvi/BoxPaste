@@ -389,8 +389,8 @@ if [[ "$DO_INSTALL" == "1" ]]; then
     fi
     # cdhash 必须和 dist 里的一致，否则说明复制/签名被改写过
     # （codesign -dvvv 输出是 `CDHash=xxxx`，没有空格，必须按 = 切）
-    DIST_HASH=$(codesign -dvvv "$APP_DIR" 2>&1 | awk -F= '/^CDHash=/ {print $2; exit}')
-    INSTALL_HASH=$(codesign -dvvv "/Applications/$APP_NAME.app" 2>&1 | awk -F= '/^CDHash=/ {print $2; exit}')
+    DIST_HASH=$(codesign -dvvv "$APP_DIR" 2>&1 | awk -F= '/^CDHash=/ && !seen {print $2; seen=1}')
+    INSTALL_HASH=$(codesign -dvvv "/Applications/$APP_NAME.app" 2>&1 | awk -F= '/^CDHash=/ && !seen {print $2; seen=1}')
     if [[ -z "$INSTALL_HASH" ]]; then
         echo "  ✗ 读不到安装副本的 cdhash，无法确认签名没被改动" >&2
         exit 1

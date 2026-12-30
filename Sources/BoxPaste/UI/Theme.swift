@@ -37,6 +37,11 @@ enum Theme {
     /// 而列表选中行必须淡一些，否则整片背景压过正文。
     static let activeTagFill = Color.accentColor
     static let activeTagText = Color.white
+
+    /// 置顶标记（行尾图钉 / 网格角 / 简洁列表右侧那个小图钉）的颜色。
+    /// 原先是系统橙，用户 2026-12-30 指定改蓝：和激活标签用同一个强调色，
+    /// 面板里所有"被标记/被激活"的东西落在同一色系，不额外引入第三种颜色。
+    static let pinAccent = Color.accentColor
 }
 
 /// 应用图标（来源应用 / 文件）取用与缓存。
